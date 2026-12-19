@@ -275,7 +275,7 @@ struct WeekScheduleView: View {
             week: store.selectedWeek,
             includeInactive: store.settings.showNonCurrentWeekCourses
         )
-        // Render inactive courses behind active courses; split overlapping active courses side-by-side
+        // Render inactive courses behind active courses; overlapping active courses stack full-width by layer priority
         let activeCourses = courses
             .filter { $0.isActive(inWeek: store.selectedWeek) }
             .sorted {
@@ -286,7 +286,7 @@ struct WeekScheduleView: View {
             .filter { !$0.isActive(inWeek: store.selectedWeek) }
             .sorted { $0.startSection < $1.startSection }
 
-        let activeLayout = computeOverlapLayout(for: activeCourses)
+        let clusters = overlapClusters(for: activeCourses)
 
         return ZStack(alignment: .topLeading) {
             Color.clear
@@ -302,56 +302,21 @@ struct WeekScheduleView: View {
                 }
 
             ForEach(inactiveCourses) { course in
-                positionedCourseCard(course: course, active: false, width: width, laneIndex: 0, laneCount: 1)
+                positionedCourseCard(course: course, active: false, width: width)
             }
 
-            ForEach(activeLayout, id: \.course.id) { item in
-                positionedCourseCard(
-                    course: item.course,
-                    active: true,
-                    width: width,
-                    laneIndex: item.laneIndex,
-                    laneCount: item.laneCount
-                )
+            ForEach(Array(clusters.enumerated()), id: \.offset) { _, group in
+                clusterCards(group, width: width)
             }
         }
         .frame(width: width, height: totalHeight)
     }
 
-    private struct CourseLaneLayout {
-        let course: Course
-        let laneIndex: Int
-        let laneCount: Int
-    }
-
-    private func computeOverlapLayout(for courses: [Course]) -> [CourseLaneLayout] {
+    private func overlapClusters(for courses: [Course]) -> [[Course]] {
         guard !courses.isEmpty else { return [] }
-        var result: [CourseLaneLayout] = []
+        var clusters: [[Course]] = []
         var cluster: [Course] = []
         var clusterEnd = 0
-
-        func flushCluster(_ group: [Course]) {
-            guard !group.isEmpty else { return }
-            if group.count == 1 {
-                result.append(CourseLaneLayout(course: group[0], laneIndex: 0, laneCount: 1))
-                return
-            }
-            var laneEnds: [Int] = []
-            var assigned: [(Course, Int)] = []
-            for course in group {
-                if let lane = laneEnds.firstIndex(where: { $0 < course.startSection }) {
-                    laneEnds[lane] = course.endSection
-                    assigned.append((course, lane))
-                } else {
-                    laneEnds.append(course.endSection)
-                    assigned.append((course, laneEnds.count - 1))
-                }
-            }
-            let totalLanes = max(1, laneEnds.count)
-            for (course, lane) in assigned {
-                result.append(CourseLaneLayout(course: course, laneIndex: lane, laneCount: totalLanes))
-            }
-        }
 
         for course in courses {
             if cluster.isEmpty {
@@ -361,21 +326,82 @@ struct WeekScheduleView: View {
                 cluster.append(course)
                 clusterEnd = max(clusterEnd, course.endSection)
             } else {
-                flushCluster(cluster)
+                clusters.append(cluster)
                 cluster = [course]
                 clusterEnd = course.endSection
             }
         }
-        flushCluster(cluster)
-        return result
+        if !cluster.isEmpty {
+            clusters.append(cluster)
+        }
+        return clusters
+    }
+
+    private func baseOrdered(_ group: [Course]) -> [Course] {
+        group.sorted {
+            if $0.startSection != $1.startSection { return $0.startSection < $1.startSection }
+            if $0.name != $1.name { return $0.name < $1.name }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    @ViewBuilder
+    private func clusterCards(_ group: [Course], width: CGFloat) -> some View {
+        if group.count == 1, let course = group.first {
+            positionedCourseCard(course: course, active: true, width: width)
+        } else {
+            let ordered = baseOrdered(group)
+            let ranked = group.sorted {
+                let firstPriority = store.layerPriority(for: $0.id)
+                let secondPriority = store.layerPriority(for: $1.id)
+                if firstPriority != secondPriority { return firstPriority < secondPriority }
+                if $0.startSection != $1.startSection { return $0.startSection < $1.startSection }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            let topCard = ranked.last
+            let topIndex = ordered.firstIndex(where: { $0.id == topCard?.id }) ?? 0
+
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(ranked.enumerated()), id: \.element.id) { index, course in
+                    let isTop = course.id == topCard?.id
+                    positionedCourseCard(
+                        course: course,
+                        active: true,
+                        width: width,
+                        overlapBadge: isTop ? (index: topIndex, total: group.count, onCycle: { cycleOverlapGroup(group) }) : nil
+                    )
+                    .zIndex(Double(index))
+                }
+            }
+        }
+    }
+
+    private func cycleOverlapGroup(_ group: [Course]) {
+        let ordered = baseOrdered(group)
+        guard !ordered.isEmpty else { return }
+
+        var currentIdx = 0
+        var bestPriority = Int.min
+        for (index, course) in ordered.enumerated() {
+            let priority = store.layerPriority(for: course.id)
+            if priority >= bestPriority {
+                bestPriority = priority
+                currentIdx = index
+            }
+        }
+
+        let next = ordered[(currentIdx + 1) % ordered.count]
+        TactileHaptic.selection()
+        withAnimation(AppleMotion.standard) {
+            store.bringCourseToFront(next.id)
+        }
     }
 
     private func positionedCourseCard(
         course: Course,
         active: Bool,
         width: CGFloat,
-        laneIndex: Int,
-        laneCount: Int
+        overlapBadge: (index: Int, total: Int, onCycle: () -> Void)? = nil
     ) -> some View {
         let clampedStart = max(1, min(course.startSection, store.settings.totalSections))
         let clampedEnd = max(clampedStart, min(course.endSection, store.settings.totalSections))
@@ -383,20 +409,36 @@ struct WeekScheduleView: View {
         let yOffset = CGFloat(clampedStart - 1) * sectionHeight + 2
         let cardHeight = CGFloat(span) * sectionHeight - 4
 
-        let lanes = max(1, laneCount)
-        let innerGap: CGFloat = lanes > 1 ? 2 : 0
-        let totalHorizontalPadding: CGFloat = 4
-        let usableWidth = max(1, width - totalHorizontalPadding - innerGap * CGFloat(lanes - 1))
-        let cardWidth = max(1, usableWidth / CGFloat(lanes))
-        let xOffset = 2 + CGFloat(laneIndex) * (cardWidth + innerGap)
+        let cardWidth = max(1, width - 4)
+        let xOffset: CGFloat = 2
 
         return courseCard(course: course, active: active)
             .frame(width: cardWidth, height: max(24, cardHeight))
-            .offset(x: xOffset, y: yOffset)
             .onTapGesture {
                 TactileHaptic.selection()
                 editingCourse = course
             }
+            .overlay(alignment: .topTrailing) {
+                if let badge = overlapBadge {
+                    Button {
+                        badge.onCycle()
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "square.2.layers.3d")
+                            Text("\(badge.index + 1)/\(badge.total)")
+                        }
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2.5)
+                        .background(Color.black.opacity(0.68), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(3)
+                    .accessibilityLabel("切换重叠课程层级")
+                }
+            }
+            .offset(x: xOffset, y: yOffset)
     }
 
     private func courseCard(course: Course, active: Bool) -> some View {
@@ -438,8 +480,14 @@ struct WeekScheduleView: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(active ? palette.background : Color(.tertiarySystemGroupedBackground).opacity(0.75))
+            ZStack {
+                if active {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color(.secondarySystemGroupedBackground))
+                }
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(active ? palette.background : Color(.tertiarySystemGroupedBackground).opacity(0.75))
+            }
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)

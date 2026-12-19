@@ -29,6 +29,9 @@ struct ContentView: View {
             Tab("今日", systemImage: "sun.max") {
                 TodayScheduleView(onRequestImport: { isShowingImporter = true })
             }
+            Tab("全部", systemImage: "books.vertical") {
+                AllCoursesView(onRequestImport: { isShowingImporter = true })
+            }
             Tab("设置", systemImage: "gearshape") {
                 SettingsView(onRequestImport: { isShowingImporter = true })
             }

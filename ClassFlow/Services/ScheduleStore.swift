@@ -7,6 +7,9 @@ final class ScheduleStore: ObservableObject {
     @Published var events: [ScheduleEvent] = []
     @Published var settings: ScheduleSettings = ScheduleSettings()
     @Published var selectedWeek: Int = 1
+    @Published var courseLayerPriority: [UUID: Int] = [:]
+
+    private static let layerPriorityKey = "classflow_course_layer_priority"
 
     private static var documentsDirectory: URL {
         if let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -52,6 +55,29 @@ final class ScheduleStore: ObservableObject {
         }
 
         selectedWeek = settings.currentWeek()
+
+        if let savedPriority = UserDefaults.standard.dictionary(forKey: Self.layerPriorityKey) as? [String: Int] {
+            var restored: [UUID: Int] = [:]
+            for (key, value) in savedPriority {
+                if let id = UUID(uuidString: key) {
+                    restored[id] = value
+                }
+            }
+            courseLayerPriority = restored
+        }
+    }
+
+    // MARK: - Course Layer Priority
+
+    func layerPriority(for id: UUID) -> Int {
+        courseLayerPriority[id] ?? 0
+    }
+
+    func bringCourseToFront(_ id: UUID) {
+        let maxPriority = courseLayerPriority.values.max() ?? 0
+        courseLayerPriority[id] = maxPriority + 1
+        let encoded = Dictionary(uniqueKeysWithValues: courseLayerPriority.map { ($0.key.uuidString, $0.value) })
+        UserDefaults.standard.set(encoded, forKey: Self.layerPriorityKey)
     }
 
     // MARK: - Course CRUD
