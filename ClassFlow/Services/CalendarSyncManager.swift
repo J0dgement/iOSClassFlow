@@ -43,7 +43,7 @@ enum CalendarSyncManager {
         let calendar = try obtainCalendar(in: store)
         let range = syncRange(settings: settings, events: events)
 
-        let oldEvents = events(in: calendar, range: range, store: store)
+        let oldEvents = Self.events(in: calendar, range: range, store: store)
         for event in oldEvents {
             try store.remove(event, span: .thisEvent, commit: false)
         }
@@ -89,7 +89,7 @@ enum CalendarSyncManager {
             event.location = item.location
             event.notes = item.note
             if !item.isAllDay && reminderMinutes > 0 {
-                event.addAlarm(relativeOffset: -Double(reminderMinutes * 60))
+                event.addAlarm(EKAlarm(relativeOffset: -Double(reminderMinutes * 60)))
             }
             try store.save(event, span: .thisEvent, commit: false)
             count += 1
@@ -108,7 +108,7 @@ enum CalendarSyncManager {
             return 0
         }
         let range = semesterRange(settings)
-        let oldEvents = events(in: calendar, range: range, store: store)
+        let oldEvents = Self.events(in: calendar, range: range, store: store)
         guard !oldEvents.isEmpty else { return 0 }
 
         for event in oldEvents {
