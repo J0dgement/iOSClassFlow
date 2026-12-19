@@ -166,7 +166,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(isSyncing || store.courses.isEmpty)
+                    .disabled(isSyncing || (store.courses.isEmpty && store.events.isEmpty))
 
                     Button(role: .destructive) {
                         showCalendarClearConfirm = true
@@ -213,11 +213,12 @@ struct SettingsView: View {
             do {
                 let summary = try await CalendarSyncManager.sync(
                     courses: store.courses,
+                    events: store.events,
                     settings: store.settings,
                     reminderMinutes: reminderMinutes
                 )
                 syncAlertTitle = "同步完成"
-                syncAlertMessage = "已将 \(summary.syncedEventCount) 个课程日程写入「\(summary.calendarTitle)」日历。"
+                syncAlertMessage = "已将 \(summary.syncedEventCount) 个课程与日程写入「\(summary.calendarTitle)」日历。"
             } catch {
                 syncAlertTitle = "同步失败"
                 syncAlertMessage = error.localizedDescription

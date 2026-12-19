@@ -30,17 +30,18 @@ enum CalendarSyncManager {
 
     static func sync(
         courses: [Course],
+        events: [ScheduleEvent] = [],
         settings: ScheduleSettings,
         reminderMinutes: Int
     ) async throws -> CalendarSyncSummary {
-        guard !courses.isEmpty else { throw CalendarSyncError.noCourses }
+        guard !courses.isEmpty || !events.isEmpty else { throw CalendarSyncError.noCourses }
 
         let store = EKEventStore()
         let granted = try await store.requestFullAccessToEvents()
         guard granted else { throw CalendarSyncError.accessDenied }
 
         let calendar = try obtainCalendar(in: store)
-        let range = semesterRange(settings)
+        let range = syncRange(settings: settings, events: events)
 
         let oldEvents = events(in: calendar, range: range, store: store)
         for event in oldEvents {
@@ -74,6 +75,24 @@ enum CalendarSyncManager {
                 try store.save(event, span: .thisEvent, commit: false)
                 count += 1
             }
+        }
+
+        for item in events {
+            let event = EKEvent(eventStore: store)
+            event.calendar = calendar
+            event.title = "[\(item.kind.rawValue)] \(item.title)"
+            event.isAllDay = item.isAllDay
+            event.startDate = item.startDate
+            event.endDate = item.endDate > item.startDate
+                ? item.endDate
+                : item.startDate.addingTimeInterval(60 * 60)
+            event.location = item.location
+            event.notes = item.note
+            if !item.isAllDay && reminderMinutes > 0 {
+                event.addAlarm(relativeOffset: -Double(reminderMinutes * 60))
+            }
+            try store.save(event, span: .thisEvent, commit: false)
+            count += 1
         }
 
         try store.commit()
@@ -118,6 +137,26 @@ enum CalendarSyncManager {
         calendar.cgColor = UIColor.systemBlue.cgColor
         try store.saveCalendar(calendar, commit: true)
         return calendar
+    }
+
+    private static func syncRange(
+        settings: ScheduleSettings,
+        events: [ScheduleEvent]
+    ) -> (start: Date, end: Date) {
+        let base = semesterRange(settings)
+        guard !events.isEmpty else { return base }
+        let calendar = Calendar.current
+        var lower = base.start
+        var upper = base.end
+        for item in events {
+            if let dayBefore = calendar.date(byAdding: .day, value: -1, to: item.startDate) {
+                lower = min(lower, dayBefore)
+            }
+            if let dayAfter = calendar.date(byAdding: .day, value: 1, to: item.endDate) {
+                upper = max(upper, dayAfter)
+            }
+        }
+        return (lower, upper)
     }
 
     private static func semesterRange(_ settings: ScheduleSettings) -> (start: Date, end: Date) {

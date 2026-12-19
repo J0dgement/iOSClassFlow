@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class ScheduleStore: ObservableObject {
     @Published var courses: [Course] = []
+    @Published var events: [ScheduleEvent] = []
     @Published var settings: ScheduleSettings = ScheduleSettings()
     @Published var selectedWeek: Int = 1
 
@@ -17,6 +18,10 @@ final class ScheduleStore: ObservableObject {
 
     private static var coursesURL: URL {
         documentsDirectory.appendingPathComponent("classflow_courses.json")
+    }
+
+    private static var eventsURL: URL {
+        documentsDirectory.appendingPathComponent("classflow_events.json")
     }
 
     private static var settingsURL: URL {
@@ -37,6 +42,13 @@ final class ScheduleStore: ObservableObject {
             courses = savedCourses
         } else {
             courses = []
+        }
+
+        if let data = try? Data(contentsOf: Self.eventsURL),
+           let savedEvents = try? decoder.decode([ScheduleEvent].self, from: data) {
+            events = savedEvents
+        } else {
+            events = []
         }
 
         selectedWeek = settings.currentWeek()
@@ -112,6 +124,40 @@ final class ScheduleStore: ObservableObject {
     func clearAll() {
         courses.removeAll()
         saveCourses()
+    }
+
+    // MARK: - Event CRUD
+
+    func addEvent(_ event: ScheduleEvent) {
+        events.append(event)
+        saveEvents()
+    }
+
+    func updateEvent(_ event: ScheduleEvent) {
+        guard let index = events.firstIndex(where: { $0.id == event.id }) else {
+            return
+        }
+        events[index] = event
+        saveEvents()
+    }
+
+    func deleteEvent(_ event: ScheduleEvent) {
+        events.removeAll { $0.id == event.id }
+        saveEvents()
+    }
+
+    func events(on date: Date) -> [ScheduleEvent] {
+        events
+            .filter { Calendar.current.isDate($0.startDate, inSameDayAs: date) }
+            .sorted { $0.startDate < $1.startDate }
+    }
+
+    func upcomingEvents(from date: Date = Date(), limit: Int = 8) -> [ScheduleEvent] {
+        guard limit > 0 else { return [] }
+        let upcoming = events
+            .filter { $0.endDate >= date }
+            .sorted { $0.startDate < $1.startDate }
+        return Array(upcoming.prefix(limit))
     }
 
     // MARK: - Navigation & Query
@@ -275,6 +321,14 @@ final class ScheduleStore: ObservableObject {
         guard let data = try? encoder.encode(courses) else { return }
         Self.ensureDocumentsDirectory()
         try? data.write(to: Self.coursesURL, options: .atomic)
+    }
+
+    private func saveEvents() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(events) else { return }
+        Self.ensureDocumentsDirectory()
+        try? data.write(to: Self.eventsURL, options: .atomic)
     }
 
     private static func ensureDocumentsDirectory() {
