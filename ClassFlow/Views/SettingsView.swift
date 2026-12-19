@@ -5,6 +5,12 @@ struct SettingsView: View {
     @EnvironmentObject var store: ScheduleStore
 
     @State private var showClearConfirm = false
+    @State private var reminderMinutes = 15
+    @State private var isSyncing = false
+    @State private var showCalendarClearConfirm = false
+    @State private var showSyncAlert = false
+    @State private var syncAlertTitle = ""
+    @State private var syncAlertMessage = ""
 
     private var semesterNameBinding: Binding<String> {
         Binding(
@@ -140,6 +146,36 @@ struct SettingsView: View {
                     .disabled(store.courses.isEmpty)
                 }
 
+                Section("同步到 Apple 日历") {
+                    Picker("课前提醒", selection: $reminderMinutes) {
+                        Text("不提醒").tag(0)
+                        Text("课前 10 分钟").tag(10)
+                        Text("课前 15 分钟").tag(15)
+                        Text("课前 30 分钟").tag(30)
+                    }
+
+                    Button {
+                        TactileHaptic.lightImpact()
+                        performSync()
+                    } label: {
+                        HStack {
+                            Label("同步到系统日历", systemImage: "calendar.badge.plus")
+                            Spacer()
+                            if isSyncing {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isSyncing || store.courses.isEmpty)
+
+                    Button(role: .destructive) {
+                        showCalendarClearConfirm = true
+                    } label: {
+                        Label("清除已同步的日历日程", systemImage: "calendar.badge.minus")
+                    }
+                    .disabled(isSyncing)
+                }
+
                 Section("如何导入 .xls 课表") {
                     Text("1. 从学校教务系统导出 .xls（支持传统二进制 Excel、教务网页表格 .xls、Excel XML、.xlsx 与 CSV）。\n2. 在微信、QQ 或「文件」App 中打开该文件，点击右上角「用其他应用打开」选择「轻课」，即可自动进入导入预览。\n3. 也可以直接点击上方「导入」按钮从「文件」中选择课表。")
                         .font(.footnote)
@@ -155,6 +191,55 @@ struct SettingsView: View {
             } message: {
                 Text("清空后将移除当前所有课程数据，此操作不可撤销。")
             }
+            .alert("确认清除已同步的日历日程？", isPresented: $showCalendarClearConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("清除", role: .destructive) {
+                    performClear()
+                }
+            } message: {
+                Text("将删除「\(CalendarSyncManager.calendarTitle)」日历中本学期的课程日程，不会影响其他日历。")
+            }
+            .alert(syncAlertTitle, isPresented: $showSyncAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(syncAlertMessage)
+            }
+        }
+    }
+
+    private func performSync() {
+        isSyncing = true
+        Task {
+            do {
+                let summary = try await CalendarSyncManager.sync(
+                    courses: store.courses,
+                    settings: store.settings,
+                    reminderMinutes: reminderMinutes
+                )
+                syncAlertTitle = "同步完成"
+                syncAlertMessage = "已将 \(summary.syncedEventCount) 个课程日程写入「\(summary.calendarTitle)」日历。"
+            } catch {
+                syncAlertTitle = "同步失败"
+                syncAlertMessage = error.localizedDescription
+            }
+            isSyncing = false
+            showSyncAlert = true
+        }
+    }
+
+    private func performClear() {
+        isSyncing = true
+        Task {
+            do {
+                let count = try await CalendarSyncManager.clearSyncedEvents(settings: store.settings)
+                syncAlertTitle = "清除完成"
+                syncAlertMessage = "已从「\(CalendarSyncManager.calendarTitle)」日历中删除 \(count) 个日程。"
+            } catch {
+                syncAlertTitle = "清除失败"
+                syncAlertMessage = error.localizedDescription
+            }
+            isSyncing = false
+            showSyncAlert = true
         }
     }
 }

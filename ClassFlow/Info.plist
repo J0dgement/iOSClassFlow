@@ -126,5 +126,9 @@
 			</dict>
 		</dict>
 	</array>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>用于将课表同步到系统「日历」App，方便查看每日上课安排与提醒。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>用于将课表同步到系统「日历」App。</string>
 </dict>
 </plist>
