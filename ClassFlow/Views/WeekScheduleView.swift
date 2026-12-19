@@ -275,13 +275,18 @@ struct WeekScheduleView: View {
             week: store.selectedWeek,
             includeInactive: store.settings.showNonCurrentWeekCourses
         )
-        // Render inactive courses behind active courses
-        let sortedCourses = courses.sorted { lhs, rhs in
-            let lActive = lhs.isActive(inWeek: store.selectedWeek)
-            let rActive = rhs.isActive(inWeek: store.selectedWeek)
-            if lActive != rActive { return !lActive && rActive }
-            return lhs.startSection < rhs.startSection
-        }
+        // Render inactive courses behind active courses; split overlapping active courses side-by-side
+        let activeCourses = courses
+            .filter { $0.isActive(inWeek: store.selectedWeek) }
+            .sorted {
+                if $0.startSection != $1.startSection { return $0.startSection < $1.startSection }
+                return $0.endSection > $1.endSection
+            }
+        let inactiveCourses = courses
+            .filter { !$0.isActive(inWeek: store.selectedWeek) }
+            .sorted { $0.startSection < $1.startSection }
+
+        let activeLayout = computeOverlapLayout(for: activeCourses)
 
         return ZStack(alignment: .topLeading) {
             Color.clear
@@ -296,24 +301,102 @@ struct WeekScheduleView: View {
                     isAddingCourse = true
                 }
 
-            ForEach(sortedCourses) { course in
-                let clampedStart = max(1, min(course.startSection, store.settings.totalSections))
-                let clampedEnd = max(clampedStart, min(course.endSection, store.settings.totalSections))
-                let span = clampedEnd - clampedStart + 1
-                let yOffset = CGFloat(clampedStart - 1) * sectionHeight + 2
-                let cardHeight = CGFloat(span) * sectionHeight - 4
-                let active = course.isActive(inWeek: store.selectedWeek)
+            ForEach(inactiveCourses) { course in
+                positionedCourseCard(course: course, active: false, width: width, laneIndex: 0, laneCount: 1)
+            }
 
-                courseCard(course: course, active: active)
-                    .frame(width: max(1, width - 4), height: max(24, cardHeight))
-                    .offset(x: 2, y: yOffset)
-                    .onTapGesture {
-                        TactileHaptic.selection()
-                        editingCourse = course
-                    }
+            ForEach(activeLayout, id: \.course.id) { item in
+                positionedCourseCard(
+                    course: item.course,
+                    active: true,
+                    width: width,
+                    laneIndex: item.laneIndex,
+                    laneCount: item.laneCount
+                )
             }
         }
         .frame(width: width, height: totalHeight)
+    }
+
+    private struct CourseLaneLayout {
+        let course: Course
+        let laneIndex: Int
+        let laneCount: Int
+    }
+
+    private func computeOverlapLayout(for courses: [Course]) -> [CourseLaneLayout] {
+        guard !courses.isEmpty else { return [] }
+        var result: [CourseLaneLayout] = []
+        var cluster: [Course] = []
+        var clusterEnd = 0
+
+        func flushCluster(_ group: [Course]) {
+            guard !group.isEmpty else { return }
+            if group.count == 1 {
+                result.append(CourseLaneLayout(course: group[0], laneIndex: 0, laneCount: 1))
+                return
+            }
+            var laneEnds: [Int] = []
+            var assigned: [(Course, Int)] = []
+            for course in group {
+                if let lane = laneEnds.firstIndex(where: { $0 < course.startSection }) {
+                    laneEnds[lane] = course.endSection
+                    assigned.append((course, lane))
+                } else {
+                    laneEnds.append(course.endSection)
+                    assigned.append((course, laneEnds.count - 1))
+                }
+            }
+            let totalLanes = max(1, laneEnds.count)
+            for (course, lane) in assigned {
+                result.append(CourseLaneLayout(course: course, laneIndex: lane, laneCount: totalLanes))
+            }
+        }
+
+        for course in courses {
+            if cluster.isEmpty {
+                cluster = [course]
+                clusterEnd = course.endSection
+            } else if course.startSection <= clusterEnd {
+                cluster.append(course)
+                clusterEnd = max(clusterEnd, course.endSection)
+            } else {
+                flushCluster(cluster)
+                cluster = [course]
+                clusterEnd = course.endSection
+            }
+        }
+        flushCluster(cluster)
+        return result
+    }
+
+    private func positionedCourseCard(
+        course: Course,
+        active: Bool,
+        width: CGFloat,
+        laneIndex: Int,
+        laneCount: Int
+    ) -> some View {
+        let clampedStart = max(1, min(course.startSection, store.settings.totalSections))
+        let clampedEnd = max(clampedStart, min(course.endSection, store.settings.totalSections))
+        let span = clampedEnd - clampedStart + 1
+        let yOffset = CGFloat(clampedStart - 1) * sectionHeight + 2
+        let cardHeight = CGFloat(span) * sectionHeight - 4
+
+        let lanes = max(1, laneCount)
+        let innerGap: CGFloat = lanes > 1 ? 2 : 0
+        let totalHorizontalPadding: CGFloat = 4
+        let usableWidth = max(1, width - totalHorizontalPadding - innerGap * CGFloat(lanes - 1))
+        let cardWidth = max(1, usableWidth / CGFloat(lanes))
+        let xOffset = 2 + CGFloat(laneIndex) * (cardWidth + innerGap)
+
+        return courseCard(course: course, active: active)
+            .frame(width: cardWidth, height: max(24, cardHeight))
+            .offset(x: xOffset, y: yOffset)
+            .onTapGesture {
+                TactileHaptic.selection()
+                editingCourse = course
+            }
     }
 
     private func courseCard(course: Course, active: Bool) -> some View {

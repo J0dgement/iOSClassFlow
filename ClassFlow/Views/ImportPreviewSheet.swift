@@ -6,6 +6,26 @@ struct ImportPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedIDs: Set<UUID> = []
+    @State private var syncDetectedSemester = true
+
+    private var hasDetectedSemesterMeta: Bool {
+        importResult.detectedSemesterStartDate != nil
+            || importResult.detectedTotalWeeks != nil
+            || importResult.detectedSemesterName != nil
+    }
+
+    private var detectedSemesterSummary: String {
+        var parts: [String] = []
+        if let date = importResult.detectedSemesterStartDate {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd"
+            parts.append("开学 \(f.string(from: date))")
+        }
+        if let weeks = importResult.detectedTotalWeeks {
+            parts.append("共 \(weeks) 周")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     private var selectedCourses: [Course] {
         importResult.courses.filter { selectedIDs.contains($0.id) }
@@ -38,6 +58,18 @@ struct ImportPreviewSheet: View {
                             Text("已选 \(selectedIDs.count) / \(importResult.courses.count) 条")
                                 .foregroundStyle(Color.accentColor)
                                 .fontWeight(.semibold)
+                        }
+                        if hasDetectedSemesterMeta {
+                            Toggle(isOn: $syncDetectedSemester) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("自动同步开学日期与周数")
+                                    if !detectedSemesterSummary.isEmpty {
+                                        Text(detectedSemesterSummary)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -114,6 +146,7 @@ struct ImportPreviewSheet: View {
                 HStack(spacing: 12) {
                     Button {
                         TactileHaptic.lightImpact()
+                        applyDetectedSemesterIfNeeded()
                         store.merge(with: selectedCourses)
                         dismiss()
                     } label: {
@@ -128,6 +161,7 @@ struct ImportPreviewSheet: View {
 
                     Button {
                         TactileHaptic.lightImpact()
+                        applyDetectedSemesterIfNeeded()
                         store.replaceAll(with: selectedCourses)
                         dismiss()
                     } label: {
@@ -156,5 +190,21 @@ struct ImportPreviewSheet: View {
                 selectedIDs = Set(importResult.courses.map(\.id))
             }
         }
+    }
+
+    private func applyDetectedSemesterIfNeeded() {
+        guard syncDetectedSemester, hasDetectedSemesterMeta else { return }
+        var updated = store.settings
+        if let start = importResult.detectedSemesterStartDate {
+            updated.semesterStartDate = ScheduleSettings.mondayOfWeek(containing: start)
+        }
+        if let totalWeeks = importResult.detectedTotalWeeks {
+            updated.totalWeeks = max(updated.totalWeeks, min(30, totalWeeks))
+        }
+        if let name = importResult.detectedSemesterName, !name.isEmpty {
+            updated.semesterName = name
+        }
+        store.updateSettings(updated)
+        store.jumpToCurrentWeek()
     }
 }

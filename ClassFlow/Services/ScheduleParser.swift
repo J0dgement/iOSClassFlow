@@ -5,6 +5,27 @@ struct ScheduleImportResult {
     let detectedFormat: SpreadsheetFormat
     let parseMode: String
     let warnings: [String]
+    let detectedSemesterStartDate: Date?
+    let detectedTotalWeeks: Int?
+    let detectedSemesterName: String?
+
+    init(
+        courses: [Course],
+        detectedFormat: SpreadsheetFormat,
+        parseMode: String,
+        warnings: [String],
+        detectedSemesterStartDate: Date? = nil,
+        detectedTotalWeeks: Int? = nil,
+        detectedSemesterName: String? = nil
+    ) {
+        self.courses = courses
+        self.detectedFormat = detectedFormat
+        self.parseMode = parseMode
+        self.warnings = warnings
+        self.detectedSemesterStartDate = detectedSemesterStartDate
+        self.detectedTotalWeeks = detectedTotalWeeks
+        self.detectedSemesterName = detectedSemesterName
+    }
 }
 
 enum ScheduleParser {
@@ -14,6 +35,10 @@ enum ScheduleParser {
     }
 
     static func parse(sheet: SpreadsheetSheet, maxWeeks: Int = 20) -> ScheduleImportResult {
+        if let calendarResult = MultiWeekCalendarParser.parse(sheet: sheet) {
+            return calendarResult
+        }
+
         let limit = max(1, maxWeeks)
         var warnings: [String] = []
 
