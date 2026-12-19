@@ -1,0 +1,110 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned / Ad-hoc IPA
+    runs-on: macos-26-intel
+
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Locate Project Root
+        id: locate
+        run: |
+          SPEC_PATH=$(find . -maxdepth 3 -name "project.yml" | head -n 1)
+          if [ -z "$SPEC_PATH" ]; then
+            echo "Error: project.yml not found in repository!"
+            ls -la
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SPEC_PATH")
+          echo "Found project.yml in: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Compute Version
+        id: ver
+        run: |
+          APP_VER="1.0.${{ github.run_number }}"
+          BUILD_NUM="${{ github.run_number }}"
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Building ClassFlow v$APP_VER ($BUILD_NUM)"
+
+      - name: Ensure XcodeGen Installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: xcodegen generate
+
+      - name: Build iOS App (Release)
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          xcodebuild build \
+            -project ClassFlow.xcodeproj \
+            -scheme ClassFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package IPA for Sideloadly / AltStore / SideStore / TrollStore
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ClassFlow.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find build -name "ClassFlow.app" -type d | head -n 1)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "Error: ClassFlow.app not found!"
+            exit 1
+          fi
+
+          rm -rf Payload ClassFlow.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/ClassFlow.app
+          codesign --force --deep --sign - Payload/ClassFlow.app
+          ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/ClassFlow.ipa"
+          ls -lh "$GITHUB_WORKSPACE/ClassFlow.ipa"
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassFlow-iOS-IPA
+          path: ClassFlow.ipa
+          if-no-files-found: error
+
+      - name: Publish Latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest ClassFlow.ipa --clobber
+            gh release edit latest --title "轻课 ClassFlow v${VERSION}" --notes "自动构建版本 v${VERSION}（下载 ClassFlow.ipa 后通过 Sideloadly 安装）"
+          else
+            gh release create latest ClassFlow.ipa --title "轻课 ClassFlow v${VERSION}" --notes "自动构建版本 v${VERSION}（下载 ClassFlow.ipa 后通过 Sideloadly 安装）"
+          fi
